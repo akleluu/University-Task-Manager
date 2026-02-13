@@ -1,22 +1,30 @@
 package com.unitask.ui;
 
 import com.unitask.model.Task;
+import com.unitask.model.Course;
 import com.unitask.model.User;
 import com.unitask.service.AuthService;
+import com.unitask.service.CourseService;
 import com.unitask.service.TaskService;
 
 import java.util.List;
 import java.util.Scanner;
 
+import java.util.Map;
+import java.util.HashMap;
+
 public class ConsoleUI {
     private final Scanner sc = new Scanner(System.in);
     private final AuthService auth = new AuthService();
     private final TaskService taskService = new TaskService();
+    private final CourseService courseService = new CourseService();
+
 
     private User currentUser = null;
 
     private static final int W_ID = 4;
     private static final int W_STATUS = 11;
+    private static final int W_COURSE = 14;
     private static final int W_PR = 8;
     private static final int W_DUE = 10;
     private static final int W_TITLE = 20;
@@ -57,6 +65,8 @@ public class ConsoleUI {
         System.out.println(boxLine("3) Change task status"));
         System.out.println(boxLine("4) Edit task"));
         System.out.println(boxLine("5) Delete task"));
+        System.out.println(boxLine("6) Courses"));
+        System.out.println(boxLine("7) Search / filter tasks"));
         System.out.println(boxLine("9) Logout"));
         System.out.println();
         String choice = askRaw("Choose");
@@ -68,6 +78,8 @@ public class ConsoleUI {
                 case "3" -> changeStatus();
                 case "4" -> editTaskFull();
                 case "5" -> deleteTask();
+                case "6" -> coursesMenu();
+                case "7" -> searchTasksMenu();
                 case "9" -> {
                     currentUser = null;
                     ok("Logged out.");
@@ -96,9 +108,26 @@ public class ConsoleUI {
         ok("Logged in as " + currentUser.email());
     }
 
+    private Long chooseCourseIdOrNull() throws Exception {
+        List<Course> courses = courseService.myCourses(currentUser.id());
+
+        System.out.println("Course:");
+        System.out.println("  0) No course");
+        for (int i = 0; i < courses.size(); i++) {
+            System.out.println("  " + (i + 1) + ") " + courses.get(i).name());
+        }
+
+        int choice = askInt("Course number", 0, courses.size());
+        if (choice == 0) return null;
+
+        return courses.get(choice - 1).id();
+    }
 
     private void addTask() throws Exception {
         sectionTitle("Add Task");
+
+        Long courseId = chooseCourseIdOrNull();
+
         String title = askNonEmpty("Title");
 
         System.out.print("Description (optional): ");
@@ -114,7 +143,7 @@ public class ConsoleUI {
         System.out.println("  3) HIGH");
         int pr = askInt("Priority number", 1, 3);
 
-        Task t = taskService.addTask(currentUser.id(), title, desc, due, pr);
+        Task t = taskService.addTask(currentUser.id(), courseId, title, desc, due, pr);
         ok("Created task #" + t.id());
     }
 
@@ -130,6 +159,63 @@ public class ConsoleUI {
         System.out.println("Tip: Use menu 3 to change status by numbers.");
     }
 
+    private void searchTasksMenu() throws Exception {
+        sectionTitle("Search / Filter Tasks");
+
+        // 1) course filter
+        Long courseId = chooseCourseFilterOrNull();
+
+        // 2) status filter
+        String status = chooseStatusFilterOrNull();
+
+        // 3) keyword
+        System.out.print("Keyword (title/description) (Enter = any): ");
+        String keyword = sc.nextLine().trim();
+        if (keyword.isBlank()) keyword = null;
+
+        List<Task> result = taskService.searchTasks(currentUser.id(), courseId, status, keyword);
+
+        System.out.println();
+        if (result.isEmpty()) {
+            warn("No tasks found.");
+            return;
+        }
+        printTasksTable(result);
+    }
+
+    private Long chooseCourseFilterOrNull() throws Exception {
+        List<Course> courses = courseService.myCourses(currentUser.id());
+
+        System.out.println("Course filter:");
+        System.out.println("  0) Any course");
+        for (int i = 0; i < courses.size(); i++) {
+            System.out.println("  " + (i + 1) + ") " + courses.get(i).name());
+        }
+
+        int choice = askInt("Course number", 0, courses.size());
+        if (choice == 0) return null;
+
+        return courses.get(choice - 1).id();
+    }
+
+    private String chooseStatusFilterOrNull() {
+        System.out.println("Status filter:");
+        System.out.println("  0) Any status");
+        System.out.println("  1) TODO");
+        System.out.println("  2) IN_PROGRESS");
+        System.out.println("  3) DONE");
+
+        int s = askInt("Status number", 0, 3);
+        return switch (s) {
+            case 0 -> null;
+            case 1 -> "TODO";
+            case 2 -> "IN_PROGRESS";
+            case 3 -> "DONE";
+            default -> null;
+        };
+    }
+
+
     private void editTaskFull() throws Exception {
         sectionTitle("Edit Task (Full)");
         List<Task> list = taskService.myTasks(currentUser.id());
@@ -144,6 +230,8 @@ public class ConsoleUI {
         int taskNumber = askInt("Task number", 1, list.size());
         Task selected = list.get(taskNumber - 1);
         long id = selected.id();
+        Long courseId = selected.courseId();
+
 
 //title
         System.out.println("Current title: " + selected.title());
@@ -196,6 +284,7 @@ public class ConsoleUI {
         boolean ok = taskService.editTaskFull(
                 currentUser.id(),
                 id,
+                courseId,
                 newTitle,
                 newDesc,
                 newDue,
@@ -240,7 +329,6 @@ public class ConsoleUI {
         else warn("Task not found (or not your task).");
     }
 
-
     private void deleteTask() throws Exception {
         sectionTitle("Delete Task");
         List<Task> list = taskService.myTasks(currentUser.id());
@@ -251,15 +339,90 @@ public class ConsoleUI {
 
         printTasksTable(list);
         System.out.println();
-        long id = askLong("Task ID");
 
-        boolean ok = taskService.remove(currentUser.id(), id);
+        int taskNumber = askInt("Task number", 1, list.size());
+        Task selected = list.get(taskNumber - 1);
+
+        long realId = selected.id(); // ✅ настоящий ID из БД
+        boolean ok = taskService.remove(currentUser.id(), realId);
+
         if (ok) ok("Deleted.");
         else warn("Task not found (or not your task).");
     }
+    
+    private void coursesMenu() throws Exception {
+        while (true) {
+            sectionTitle("Courses");
+            System.out.println(boxLine("1) List courses"));
+            System.out.println(boxLine("2) Add course"));
+            System.out.println(boxLine("3) Delete course"));
+            System.out.println(boxLine("0) Back"));
+            System.out.println();
+
+            String choice = askRaw("Choose");
+
+            switch (choice) {
+                case "1" -> listCourses();
+                case "2" -> addCourse();
+                case "3" -> deleteCourseMenu();
+                case "0" -> { return; }
+                default -> warn("Unknown option");
+            }
+
+            pause();
+        }
+    }
+
+    private void listCourses() throws Exception {
+        List<Course> courses = courseService.myCourses(currentUser.id());
+        if (courses.isEmpty()) {
+            warn("No courses yet.");
+            return;
+        }
+        System.out.println("My courses:");
+        for (int i = 0; i < courses.size(); i++) {
+            Course c = courses.get(i);
+            System.out.println((i + 1) + ") " + c.name() + " (id=" + c.id() + ")");
+        }
+    }
+
+    private void addCourse() throws Exception {
+        String name = askNonEmpty("Course name");
+        Course c = courseService.addCourse(currentUser.id(), name);
+        ok("Added: " + c.name() + " (id=" + c.id() + ")");
+    }
+
+    private void deleteCourseMenu() throws Exception {
+        List<Course> courses = courseService.myCourses(currentUser.id());
+        if (courses.isEmpty()) {
+            warn("No courses to delete.");
+            return;
+        }
+
+        System.out.println("Select course to delete:");
+        for (int i = 0; i < courses.size(); i++) {
+            System.out.println((i + 1) + ") " + courses.get(i).name());
+        }
+        int num = askInt("Course number (0 to cancel)", 0, courses.size());
+        if (num == 0) return;
+
+        long courseId = courses.get(num - 1).id();
+        boolean ok = courseService.deleteCourse(currentUser.id(), courseId);
+
+        if (ok) ok("Deleted.");
+        else warn("Not deleted.");
+    }
+
 
     private void printTasksTable(List<Task> tasks) {
+        Map<Long, String> courseNames = new HashMap<>();
+        try {
+            for (Course c : courseService.myCourses(currentUser.id())) {
+                courseNames.put(c.id(), c.name());
+            }
+        } catch (Exception ignored) { }
         String top = "┌" + rep("─", W_ID + 2) +
+                "┬" + rep("─", W_COURSE + 2) +
                 "┬" + rep("─", W_STATUS + 2) +
                 "┬" + rep("─", W_PR + 2) +
                 "┬" + rep("─", W_DUE + 2) +
@@ -268,6 +431,7 @@ public class ConsoleUI {
                 "┐";
 
         String mid = "├" + rep("─", W_ID + 2) +
+                "┼" + rep("─", W_COURSE + 2) +
                 "┼" + rep("─", W_STATUS + 2) +
                 "┼" + rep("─", W_PR + 2) +
                 "┼" + rep("─", W_DUE + 2) +
@@ -276,6 +440,7 @@ public class ConsoleUI {
                 "┤";
 
         String bot = "└" + rep("─", W_ID + 2) +
+                "┴" + rep("─", W_COURSE + 2) +
                 "┴" + rep("─", W_STATUS + 2) +
                 "┴" + rep("─", W_PR + 2) +
                 "┴" + rep("─", W_DUE + 2) +
@@ -284,13 +449,17 @@ public class ConsoleUI {
                 "┘";
 
         System.out.println(top);
-        row("ID", "STATUS", "PRIORITY", "DUE", "TITLE", "DESCRIPTION");
+        row("ID", "COURSE", "STATUS", "PRIORITY", "DUE", "TITLE", "DESCRIPTION");
         System.out.println(mid);
 
         int index = 1;
         for (Task t : tasks) {
 
-            String uiId = String.valueOf(index);   // 👈 порядковый номер
+            String course = "-";
+            if (t.courseId() != null) {
+                course = courseNames.getOrDefault(t.courseId(), "id=" + t.courseId());
+            }
+            String uiId = String.valueOf(index);
             String status = prettyStatus(t.status());
             String pr = prettyPriority(t.priority());
             String due = (t.dueDate() == null ? "-" : t.dueDate());
@@ -299,6 +468,7 @@ public class ConsoleUI {
 
             row(
                     uiId,
+                    cut(course, W_COURSE),
                     status,
                     pr,
                     due,
@@ -312,9 +482,9 @@ public class ConsoleUI {
         System.out.println(bot);
     }
 
-    private void row(String id, String status, String pr, String due, String title, String desc) {
-        System.out.printf("│ %-" + W_ID + "s │ %-" + W_STATUS + "s │ %-" + W_PR + "s │ %-" + W_DUE + "s │ %-" + W_TITLE + "s │ %-" + W_DESC + "s │%n",
-                id, status, pr, due, title, desc);
+    private void row(String id, String course, String status, String pr, String due, String title, String desc) {
+        System.out.printf("│ %-" + W_ID + "s │ %-" + W_COURSE + "s │ %-" + W_STATUS + "s │ %-" + W_PR + "s │ %-" + W_DUE + "s │ %-" + W_TITLE + "s │ %-" + W_DESC + "s │%n",
+                id, course, status, pr, due, title, desc);
     }
 
     private String prettyStatus(String s) {
