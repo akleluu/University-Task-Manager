@@ -9,7 +9,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
-public class TaskDao {
+public class TaskDao implements TaskRepository {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     public Task create(long userId, Long courseId, String title, String desc, String dueDate, int priority) throws SQLException {
